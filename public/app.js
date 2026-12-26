@@ -59,7 +59,7 @@ function signIn(role) {
     try { const r = await call(isDoc ? 'doctor/login' : 'patient/join', isDoc ? { pin: input.value } : { name: input.value }); store.set('role', role); store.set('token', r.token); start(); }
     catch (e) { toast(e.message); }
   };
-  input.onkeydown = (e) => e.key === 'Enter' && go();
+  input.onkeydown = (e) => { if (e.key === 'Enter') go(); };
   app.replaceChildren(header(isDoc ? 'Hospital portal' : 'Welcome', isDoc ? 'Enter your PIN to open the queue' : 'What should we call you?'),
     div('page', div('card', input, btn('Continue', go)), btn('Back', welcome, 'alt')));
 }
@@ -82,7 +82,7 @@ function patient() {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = Speech && h('button', { className: 'round soft', ariaLabel: 'Speak', onclick: () => { const r = new Speech(); r.lang = 'en-IN'; r.onresult = (e) => { input.value = e.results[0][0].transcript; }; r.start(); } }, icon('mic'));
   const composer = div('composer', mic, input, sendBtn);
-  input.onkeydown = (e) => e.key === 'Enter' && send();
+  input.onkeydown = (e) => { if (e.key === 'Enter') send(); };
 
   async function send(preset) {
     const text = (preset || input.value).trim(); if (!text || sendBtn.disabled) return;
