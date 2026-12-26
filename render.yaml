@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: caresync-agent
+    runtime: node
+    plan: free
+    buildCommand: "true"
+    startCommand: node server.js
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: DOCTOR_PIN
+        sync: false

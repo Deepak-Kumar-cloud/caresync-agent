@@ -1,0 +1,7 @@
+{
+  "name": "caresync-agent",
+  "version": "1.0.0",
+  "description": "Agentic healthcare coordination prototype",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "engines": { "node": ">=18" }
+}
