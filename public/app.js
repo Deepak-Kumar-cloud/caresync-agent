@@ -25,7 +25,7 @@ function icon(name) {
   const p = document.createElementNS(ns, 'path'); p.setAttribute('d', ICONS[name]); s.append(p);
   return s;
 }
-function toast(text) { const t = div('toast', text); document.body.append(t); setTimeout(() => t.remove(), 3000); }
+function toast(text) { const t = div('toast', text); t.role = 'status'; document.body.append(t); setTimeout(() => t.remove(), 3000); }
 async function call(path, body, token) {
   const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) }, body: body && JSON.stringify(body) });
   const data = await r.json();
@@ -35,7 +35,7 @@ async function call(path, body, token) {
 function stop() { clearTimeout(timer); view++; }
 function poll(fn) {
   const mine = view;
-  const tick = async () => { try { await fn(); } catch (e) { if (e.status === 401) { store.set('token', null); return welcome(); } } if (mine === view) timer = setTimeout(tick, 3000); };
+  const tick = async () => { try { await fn(); } catch (e) { if (e.status === 401) { store.set('token', null); return welcome(); } toast('Connection problem. Retrying.'); } if (mine === view) timer = setTimeout(tick, 3000); };
   tick();
 }
 const logout = () => { store.set('token', null); welcome(); };
@@ -45,11 +45,12 @@ const avatar = (name) => div('avatar', name.replace('Dr. ', '').replace(' (sampl
 
 function welcome() {
   stop();
-  const slide = (title, text) => div('card feature', h('b', {}, title), h('span', { className: 'mute' }, text));
-  app.replaceChildren(div('hero', div('logo', '✚'), h('h1', {}, 'CareSync'), h('p', {}, 'Your visit, coordinated from symptom to follow-up.')),
-    div('page', slide('Just say what is wrong', 'English or Hinglish, type or speak.'), slide('Leave at the right time', 'Live queue instead of a crowded waiting room.'), slide('Nothing gets forgotten', 'Medicines and follow-up, ready for your approval.'),
-      btn('I am a patient', () => signIn('patient')), btn('I am a doctor', () => signIn('doctor'), 'alt'),
-      h('p', { className: 'mute center' }, 'Demo with fictional hospitals. Do not enter real medical details.')));
+  const step = (title, text) => h('li', {}, h('b', {}, title), h('span', {}, text));
+  app.replaceChildren(
+    div('hero', div('brand', '✚ CareSync'), h('h1', {}, 'Book once. Your whole visit stays on track.'), h('p', {}, 'CareSync watches the queue, tells you when to leave, and lines up medicines and follow-up. You approve every booking.')),
+    div('page', h('ol', { className: 'line' }, step('Say what is wrong', 'In English or Hinglish'), step('Leave when it is time', 'Wait at home while the queue moves'), step('Wrap up the visit', 'Medicines and follow-up wait for your yes')),
+      btn('Try it as a patient', () => signIn('patient')), btn('Open the doctor portal', () => signIn('doctor'), 'alt'),
+      h('p', { className: 'mute center' }, 'Prototype with fictional hospitals and doctors. Not for medical use.')));
 }
 
 function signIn(role) {
@@ -86,11 +87,11 @@ function patient() {
 
   async function send(preset) {
     const text = (preset || input.value).trim(); if (!text || sendBtn.disabled) return;
-    input.value = ''; sendBtn.disabled = true; go('chat'); app.classList.add('thinking');
+    input.value = ''; sendBtn.disabled = true; app.classList.add('thinking'); if (s) { s = { ...s, messages: [...s.messages, { from: 'you', text, at: 0 }] }; last = ''; } tab = 'chat'; draw();
     try { update(await call('patient/chat', { text }, token)); } catch (e) { input.value = text; toast(e.message); }
     sendBtn.disabled = false; app.classList.remove('thinking');
   }
-  const approvals = () => s.proposals.map((p) => div('card ask', h('small', {}, 'NEEDS YOUR APPROVAL'), h('b', {}, p.title), h('p', { className: 'mute' }, p.detail),
+  const approvals = () => s.proposals.map((p) => div('card ask', h('small', {}, 'Needs your approval'), h('b', {}, p.title), h('p', { className: 'mute' }, p.detail),
     div('row', ...[[true, 'Approve', ''], [false, 'Not now', 'alt']].map(([yes, label, cls]) => btn(label, async (e) => { e.target.disabled = true; try { update(await call('patient/decide', { id: p.id, yes }, token)); } catch (err) { toast(err.message); } }, cls)))));
 
   function journey() {
@@ -145,17 +146,17 @@ function patient() {
     ui.screen.replaceChildren(...screens[tab]().filter(Boolean));
     ui.select(tab);
     ui.badges.home.className = s.proposals.length ? 'dot' : '';
-    ui.badges.chat.className = tab !== 'chat' && s.messages.length > seenMessages ? 'dot' : '';
-    if (tab === 'chat') { seenMessages = s.messages.length; window.scrollTo(0, document.body.scrollHeight); }
+    ui.badges.chat.className = tab !== 'chat' && s.messages.at(-1)?.at > seenMessages ? 'dot' : '';
+    if (tab === 'chat') { seenMessages = s.messages.at(-1)?.at || seenMessages; window.scrollTo(0, document.body.scrollHeight); }
   }
   function go(k) { const typing = tab === k && k === 'chat'; tab = k; if (!typing) { draw(); if (k !== 'chat') window.scrollTo(0, 0); } }
   function update(next) {
     const json = JSON.stringify(next); if (json === last) return;
-    const fresh = s && next.messages.length > s.messages.length;
+    const fresh = s && next.messages.at(-1)?.at > s.messages.at(-1)?.at;
     const focused = document.activeElement === input;
     last = json; s = next; draw();
     if (focused) input.focus();
-    if (fresh) { navigator.vibrate?.(80); if (tab !== 'chat') toast(next.messages.at(-1).text.slice(0, 90)); }
+    if (fresh) { navigator.vibrate?.(80); if (tab !== 'chat') toast('New update from your assistant'); }
   }
   poll(async () => update(await call('patient/state', null, token)));
 }
@@ -185,9 +186,7 @@ function doctorView() {
       btn('Finish and send to patient', async (e) => {
         e.target.disabled = true;
         const medicines = [...rows.children].map((r) => ({ name: r.children[0].value, timing: r.children[1].value }));
-        consulting = null;
-        if (await act('complete', { appointmentId: a.id, medicines, notes: notes.value, followupDays: days.value })) toast('Sent. The patient agent is working on it.');
-        draw();
+        if (await act('complete', { appointmentId: a.id, medicines, notes: notes.value, followupDays: days.value })) { consulting = null; toast('Sent to the patient.'); draw(); } else e.target.disabled = false;
       }),
       btn('Back to queue', () => { consulting = null; draw(); }, 'alt')));
     window.scrollTo(0, 0);

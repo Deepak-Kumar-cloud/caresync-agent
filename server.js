@@ -110,8 +110,8 @@ async function api(req, res, url) {
     }
     if (route === 'POST /api/doctor/delay') {
       if (!T.doctor(b.doctorId)) return send(res, 400, { error: 'Unknown doctor' });
-      db.delays[b.doctorId] = Math.max(0, Math.min(120, (db.delays[b.doctorId] || 0) + (Number(b.minutes) || 0)));
-      T.queueFor(b.doctorId).forEach((a) => { const p = db.patients[a.patientId]; agent.log(p, 'Event received: doctor changed delay'); agent.say(p, `⏱ Your doctor is now running ${db.delays[b.doctorId]} min late. I have updated your timing.`); a.alerted = !!p.bot; });
+      const old = db.delays[b.doctorId] || 0; db.delays[b.doctorId] = Math.max(0, Math.min(120, old + (Number(b.minutes) || 0))); if (db.delays[b.doctorId] === old) return send(res, 200, { ok: true });
+      T.queueFor(b.doctorId).filter((a) => a.status === 'waiting' && !db.patients[a.patientId]?.bot).forEach((a) => { const p = db.patients[a.patientId]; agent.log(p, 'Event received: doctor changed delay'); agent.say(p, `⏱ Your doctor is now running ${db.delays[b.doctorId]} min late. I have updated your timing.`); a.alerted = !!p.bot; });
       save(); checkAlerts();
       return send(res, 200, { ok: true });
     }
@@ -135,6 +135,7 @@ async function api(req, res, url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('x-frame-options', 'DENY'); res.setHeader('referrer-policy', 'no-referrer');
   try {
     const url = new URL(req.url, 'http://x');
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);

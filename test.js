@@ -24,14 +24,17 @@ const call = async (p, body, token) => { const r = await fetch(base + p, { metho
     assert(s.messages.some((m) => m.text.includes('Leave now')), 'alert after queue moves');
     await call('doctor/delay', { doctorId: 'd1', minutes: 15 }, d);
     const a = q.find((x) => x.name === 'Test');
-    await call('doctor/complete', { appointmentId: a.id, medicines: [{ name: 'Paracetamol', timing: 'twice a day' }], notes: 'Rest. Come back after 5 days.' }, d);
+    await call('doctor/complete', { appointmentId: a.id, medicines: [{ name: 'Paracetamol', timing: 'twice a day' }], notes: 'Take it for 3 days. Come back after 5 days.' }, d);
     await sleep(500);
     s = await call('patient/state', null, p);
     assert.deepEqual(s.proposals.map((x) => x.type).sort(), ['followup', 'reservation']);
+    assert(s.proposals.find((x) => x.type === 'followup').detail.includes('after 5 days'), 'follow-up date, not medicine duration');
     for (const x of s.proposals) s = await call('patient/decide', { id: x.id, yes: true }, p);
     assert.equal(s.proposals.length, 0); assert.equal(s.appointments.length, 1);
     s = await call('patient/chat', { text: 'I have chest pain' }, p);
     assert(s.messages.at(-1).text.includes('112')); assert.equal(s.proposals.length, 0);
+    s = await call('patient/chat', { text: 'There is pain in my chest' }, p);
+    assert(s.messages.at(-1).text.includes('112'), 'chest wording'); assert.equal(s.proposals.length, 0);
     console.log('ALL CHECKS PASSED');
   } catch (e) { console.error(e); process.exitCode = 1; } finally { server.kill(); }
 })();
