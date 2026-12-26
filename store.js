@@ -37,4 +37,7 @@ try { db = { ...fresh(), ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch
 const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(db)); } catch {} };
 const id = (p) => p + crypto.randomBytes(5).toString('hex');
 
-module.exports = { db, hospitals, doctors, inventory, save, id };
+const stock = JSON.stringify(inventory);
+const reset = () => { Object.assign(db, seed(fresh())); Object.assign(inventory, JSON.parse(stock)); save(); };
+
+module.exports = { reset, db, hospitals, doctors, inventory, save, id };

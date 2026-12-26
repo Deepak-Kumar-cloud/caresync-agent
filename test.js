@@ -35,6 +35,14 @@ const call = async (p, body, token) => { const r = await fetch(base + p, { metho
     assert(s.messages.at(-1).text.includes('112')); assert.equal(s.proposals.length, 0);
     s = await call('patient/chat', { text: 'There is pain in my chest' }, p);
     assert(s.messages.at(-1).text.includes('112'), 'chest wording'); assert.equal(s.proposals.length, 0);
+    s = await call('patient/chat', { text: 'I think it is a heart attack' }, p);
+    assert(s.messages.at(-1).text.includes('112'), 'heart attack wording');
+    await call('doctor/reset', {}, d);
+    assert.equal((await call('doctor/queue?doctorId=d1', null, d)).queue.length, 4, 'reset restores sample queue');
+    process.env.DATA_FILE = path.join(os.tmpdir(), `cs-unit-${Date.now()}.json`);
+    const { db } = require('./store'); const T = require('./tools');
+    db.appointments.push({ id: 'f', patientId: 'x', doctorId: 'd5', time: new Date().toISOString(), status: 'scheduled', type: 'followup', createdAt: 1 });
+    assert.equal(T.queueFor('d5')[0].status, 'waiting', 'follow-up joins queue on its day');
     console.log('ALL CHECKS PASSED');
   } catch (e) { console.error(e); process.exitCode = 1; } finally { server.kill(); }
 })();

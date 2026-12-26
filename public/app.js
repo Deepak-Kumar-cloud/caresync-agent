@@ -78,7 +78,7 @@ function patient() {
   const ui = shell([['home', 'Home', 'home'], ['chat', 'Assistant', 'chat'], ['visits', 'Visits', 'cal'], ['meds', 'Medicines', 'pill'], ['profile', 'Profile', 'user']], (k) => go(k));
 
   // The chat box is created once, so live updates never interrupt typing.
-  const input = h('input', { placeholder: 'Type your message', maxLength: 500 });
+  const input = h('input', { placeholder: 'Type your message', ariaLabel: 'Message', maxLength: 500 });
   const sendBtn = h('button', { className: 'round', ariaLabel: 'Send', onclick: () => send() }, icon('send'));
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = Speech && h('button', { className: 'round soft', ariaLabel: 'Speak', onclick: () => { const r = new Speech(); r.lang = 'en-IN'; r.onresult = (e) => { input.value = e.results[0][0].transcript; }; r.start(); } }, icon('mic'));
@@ -96,7 +96,7 @@ function patient() {
 
   function journey() {
     const booked = s.appointments.some((a) => a.status !== 'scheduled') || s.history.length;
-    const done = [booked, s.history.length, s.reservations.length, s.appointments.some((a) => a.status === 'scheduled')];
+    const done = [booked, s.history.length, s.reservations.length, s.appointments.some((a) => a.when !== 'Today')];
     const current = done.findIndex((d) => !d);
     return div('card', h('b', {}, 'Your care journey'), div('steps', ...['Book', 'Consult', 'Medicines', 'Follow-up'].map((label, i) => div('step' + (done[i] ? ' done' : i === current ? ' now' : ''), h('i', {}, done[i] ? '✓' : i + 1), h('span', {}, label)))));
   }
@@ -115,6 +115,7 @@ function patient() {
       const active = s.appointments.filter((a) => a.wait != null);
       return [header(`Hi, ${s.name}`, 'How are you feeling today?'), div('page',
         ...approvals(), ...active.map(live),
+        s.activity.length > 0 && div('card', h('b', {}, 'CareSync at work'), ...s.activity.slice(0, 3).map((a) => div('act', h('span', {}, a.text), h('small', {}, new Date(a.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))))),
         !active.length && !s.history.length && empty('No visit yet', 'Tell the assistant what is troubling you.', btn('Start a chat', () => go('chat'))),
         journey(),
         div('grid', ...[['Fever or headache', 'I have fever and headache'], ['Skin problem', 'I have a skin rash'], ['Joint or back pain', 'I have knee pain'], ['Ear, nose, throat', 'My throat hurts']].map(([label, text]) => btn(label, () => send(text), 'tile'))),
@@ -165,7 +166,7 @@ function doctorView() {
   const token = store.get('token');
   let s, tab = 'queue', last = '', consulting = null;
   const ui = shell([['queue', 'Queue', 'home'], ['summary', 'Today', 'chart']], (k) => { consulting = null; tab = k; draw(); });
-  const pick = h('select', { onchange: () => { last = ''; consulting = null; refresh(); } }, ...info.doctors.map((d) => h('option', { value: d.id }, `${d.name} · ${d.specialty}`)));
+  const pick = h('select', { ariaLabel: 'Doctor', onchange: () => { last = ''; consulting = null; refresh(); } }, ...info.doctors.map((d) => h('option', { value: d.id }, `${d.name} · ${d.specialty}`)));
   const act = async (path, body) => { try { await call('doctor/' + path, body, token); last = ''; await refresh(); return true; } catch (e) { toast(e.message); return false; } };
 
   function consult(a) {
@@ -199,10 +200,10 @@ function doctorView() {
     const stats = div('grid three', stat(s.queue.length, 'Waiting'), stat(s.seen.length, 'Seen'), stat(s.delay + 'm', 'Delay'));
     if (tab === 'queue') ui.screen.replaceChildren(header('Live queue', 'Your actions update patients instantly'), div('page', pick, stats,
       div('row', btn('+15 min delay', () => act('delay', { doctorId: pick.value, minutes: 15 }), 'alt'), btn('−15 min', () => act('delay', { doctorId: pick.value, minutes: -15 }), 'alt')),
-      ...(s.queue.length ? s.queue.map((a, i) => div('card', div('person', avatar(a.name), div('', h('b', {}, a.name), h('p', { className: 'mute' }, a.reason)), h('span', { className: 'chip' }, i === 0 ? 'Next' : '#' + (i + 1))),
+      ...(s.queue.length ? s.queue.map((a, i) => div(i ? 'card' : 'card next', div('person', avatar(a.name), div('', h('b', {}, a.name), h('p', { className: 'mute' }, a.reason)), h('span', { className: 'chip' }, i === 0 ? 'Next' : '#' + (i + 1))),
         btn(a.status === 'waiting' ? 'Start consultation' : 'Write prescription', async () => { if (a.status === 'waiting' && !(await act('start', { appointmentId: a.id }))) return; consult(a); }, i ? 'alt' : ''))) : [empty('Queue is clear', 'New bookings appear here on their own.')])));
     else ui.screen.replaceChildren(header('Today', 'Summary for this doctor'), div('page', pick, stats, h('h2', {}, 'Patients seen'),
-      ...(s.seen.length ? s.seen.map((a) => div('card person', avatar(a.name), div('', h('b', {}, a.name), h('p', { className: 'mute' }, a.reason)))) : [empty('No one yet', 'Completed consultations appear here.')]), btn('Log out', logout, 'alt')));
+      ...(s.seen.length ? s.seen.map((a) => div('card person', avatar(a.name), div('', h('b', {}, a.name), h('p', { className: 'mute' }, a.reason)))) : [empty('No one yet', 'Completed consultations appear here.')]), btn('Reset demo data', () => { if (confirm('Reset the demo? All patients and bookings will be erased.')) act('reset', {}); }, 'alt'), btn('Log out', logout, 'alt')));
   }
   async function refresh() {
     const next = await call('doctor/queue?doctorId=' + pick.value, null, token);

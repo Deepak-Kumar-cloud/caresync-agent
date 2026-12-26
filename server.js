@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 try { fs.readFileSync('.env', 'utf8').split('\n').forEach((l) => { const m = l.match(/^([A-Z_]+)=(.+)$/); if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim(); }); } catch {}
-const { db, hospitals, doctors, save, id } = require('./store');
+const { db, hospitals, doctors, save, id, reset } = require('./store');
 const T = require('./tools');
 const agent = require('./agent');
 
@@ -25,11 +25,11 @@ function checkAlerts() {
     T.queueFor(d.id).forEach((a, i) => {
       const p = db.patients[a.patientId];
       if (!p || a.status !== 'waiting' || a.alerted) return;
-      const wait = T.waitMinutes(d.id, i);
+      const wait = T.waitFor(a, i);
       const travel = T.travelMinutes(p, T.hospital(d.hospitalId));
       if (wait <= travel + 5) {
         a.alerted = true;
-        agent.log(p, `Queue watch: wait ${wait} min, travel ${travel} min → alert`);
+        agent.log(p, `Told you to leave: ${wait} min wait, ${travel} min travel`);
         agent.say(p, `🚶 Leave now for ${T.hospital(d.hospitalId).name}. About ${wait} min until your turn and ${travel} min to travel.`);
       }
     });
@@ -42,7 +42,7 @@ function patientState(p) {
     proposals: db.proposals.filter((x) => x.patientId === p.id && x.status === 'pending'),
     appointments: db.appointments.filter((a) => a.patientId === p.id && !['done', 'cancelled'].includes(a.status)).map((a) => {
       const d = T.doctor(a.doctorId), h = T.hospital(d.hospitalId), pos = T.queueFor(d.id).findIndex((x) => x.id === a.id);
-      return { doctor: d.name, hospital: h.name, when: a.type === 'followup' ? T.nice(a.time) : 'Today', status: a.status, ahead: pos < 0 ? null : pos, wait: pos < 0 ? null : T.waitMinutes(d.id, pos), travel: T.travelMinutes(p, h), map: `https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lng}` };
+      return { doctor: d.name, hospital: h.name, when: a.type === 'followup' ? T.nice(a.time) : 'Today', status: a.status, ahead: pos < 0 ? null : pos, wait: pos < 0 ? null : T.waitFor(a, pos), travel: T.travelMinutes(p, h), map: `https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lng}` };
     }),
     prescription: T.latestRx(p) || null,
     reservations: db.reservations.filter((r) => r.patientId === p.id).map((r) => ({ at: r.createdAt, items: r.items.map((i) => ({ name: i.name, pharmacy: T.hospital(i.hospitalId).name })) })),
@@ -92,7 +92,7 @@ async function api(req, res, url) {
     }
     if (route === 'POST /api/patient/decide') {
       const r = T.approve(p, b.id, b.yes === true);
-      agent.log(p, `Patient ${b.yes === true ? 'approved' : 'declined'} a request`);
+      agent.log(p, `You ${b.yes === true ? 'approved' : 'declined'} a request`);
       agent.say(p, r.message || r.error); checkAlerts();
       return send(res, 200, patientState(p));
     }
@@ -111,15 +111,16 @@ async function api(req, res, url) {
     if (route === 'POST /api/doctor/delay') {
       if (!T.doctor(b.doctorId)) return send(res, 400, { error: 'Unknown doctor' });
       const old = db.delays[b.doctorId] || 0; db.delays[b.doctorId] = Math.max(0, Math.min(120, old + (Number(b.minutes) || 0))); if (db.delays[b.doctorId] === old) return send(res, 200, { ok: true });
-      T.queueFor(b.doctorId).filter((a) => a.status === 'waiting' && !db.patients[a.patientId]?.bot).forEach((a) => { const p = db.patients[a.patientId]; agent.log(p, 'Event received: doctor changed delay'); agent.say(p, `⏱ Your doctor is now running ${db.delays[b.doctorId]} min late. I have updated your timing.`); a.alerted = !!p.bot; });
+      T.queueFor(b.doctorId).filter((a) => a.status === 'waiting' && !db.patients[a.patientId]?.bot).forEach((a) => { const p = db.patients[a.patientId]; agent.log(p, 'Your doctor changed the delay'); agent.say(p, `⏱ Your doctor is now running ${db.delays[b.doctorId]} min late. I have updated your timing.`); a.alerted = !!p.bot; });
       save(); checkAlerts();
       return send(res, 200, { ok: true });
     }
+    if (route === 'POST /api/doctor/reset') { reset(); return send(res, 200, { ok: true }); }
     const a = db.appointments.find((x) => x.id === b.appointmentId && ['waiting', 'in_consultation'].includes(x.status));
     if (!a) return send(res, 404, { error: 'Appointment is no longer in the queue' });
     const p = db.patients[a.patientId];
     if (route === 'POST /api/doctor/start') {
-      a.status = 'in_consultation'; agent.log(p, 'Event received: consultation started'); agent.say(p, `${T.doctor(a.doctorId).name} is ready for you now.`);
+      a.status = 'in_consultation'; agent.log(p, 'Your consultation started'); agent.say(p, `${T.doctor(a.doctorId).name} is ready for you now.`);
       return send(res, 200, { ok: true });
     }
     if (route === 'POST /api/doctor/complete') {

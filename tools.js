@@ -21,10 +21,15 @@ function travelMinutes(patient, h) {
 }
 
 function queueFor(doctorId) {
+  // A booked follow-up joins the live queue on its day.
+  db.appointments.forEach((a) => { if (a.status === 'scheduled' && dayKey(new Date(a.time)) === dayKey()) { a.status = 'waiting'; a.createdAt = Date.parse(a.time); } });
   return db.appointments.filter((a) => a.doctorId === doctorId && ['waiting', 'in_consultation'].includes(a.status) && dayKey(new Date(a.time)) <= dayKey())
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 function waitMinutes(doctorId, ahead) { return ahead * MIN_PER_PATIENT + (db.delays[doctorId] || 0); }
+
+// A follow-up is never due before its booked time.
+const waitFor = (a, ahead) => Math.max(waitMinutes(a.doctorId, ahead), a.type === 'followup' ? Math.ceil((Date.parse(a.time) - Date.now()) / 60000) : 0);
 
 function slots(doctorId, daysAhead) {
   const out = [];
@@ -58,7 +63,7 @@ function propose(patient, type, title, detail, data) {
 function propose_booking(patient, { doctorId, reason }) {
   const d = doctor(doctorId);
   if (!d) return { error: 'Unknown doctorId. Call find_doctors first.' };
-  if (queueFor(d.id).some((a) => a.patientId === patient.id)) return { error: 'Patient is already in this queue.' };
+  if (queueFor(d.id).some((a) => a.patientId === patient.id)) return { error: 'You are already in this queue.' };
   const info = find_doctors(patient, { specialty: d.specialty }).find((x) => x.doctorId === d.id);
   return propose(patient, 'booking', `Book ${d.name} today`, `${d.specialty}, ${info.hospital}. About ${info.waitMinutes} min wait, ${info.travelMinutes} min travel.`, { doctorId: d.id, reason: String(reason || '').slice(0, 300) });
 }
@@ -122,4 +127,4 @@ function approve(patient, proposalId, yes) {
   return { message };
 }
 
-module.exports = { find_doctors, propose_booking, check_pharmacy, propose_reservation, propose_followup, approve, queueFor, waitMinutes, travelMinutes, slots, hospital, doctor, latestRx, nice, dayKey };
+module.exports = { waitFor, find_doctors, propose_booking, check_pharmacy, propose_reservation, propose_followup, approve, queueFor, waitMinutes, travelMinutes, slots, hospital, doctor, latestRx, nice, dayKey };
