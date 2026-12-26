@@ -44,7 +44,9 @@ function patientState(p) {
       const d = T.doctor(a.doctorId), h = T.hospital(d.hospitalId), pos = T.queueFor(d.id).findIndex((x) => x.id === a.id);
       return { doctor: d.name, hospital: h.name, when: a.type === 'followup' ? T.nice(a.time) : 'Today', status: a.status, ahead: pos < 0 ? null : pos, wait: pos < 0 ? null : T.waitMinutes(d.id, pos), travel: T.travelMinutes(p, h), map: `https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lng}` };
     }),
-    prescription: T.latestRx(p) || null
+    prescription: T.latestRx(p) || null,
+    reservations: db.reservations.filter((r) => r.patientId === p.id).map((r) => ({ at: r.createdAt, items: r.items.map((i) => ({ name: i.name, pharmacy: T.hospital(i.hospitalId).name })) })),
+    history: db.prescriptions.filter((r) => r.patientId === p.id).map((r) => ({ at: r.createdAt, doctor: T.doctor(r.doctorId).name, notes: r.notes, medicines: r.medicines })).reverse()
   };
 }
 
@@ -104,7 +106,7 @@ async function api(req, res, url) {
     if (!doctorSessions.has(token)) return send(res, 401, { error: 'Please log in again' });
     if (route === 'GET /api/doctor/queue') {
       const d = url.searchParams.get('doctorId');
-      return send(res, 200, { delay: db.delays[d] || 0, queue: T.queueFor(d).map((a) => ({ id: a.id, name: db.patients[a.patientId]?.name, reason: a.reason, status: a.status })) });
+      return send(res, 200, { delay: db.delays[d] || 0, seen: db.appointments.filter((a) => a.doctorId === d && a.status === 'done').map((a) => ({ name: db.patients[a.patientId]?.name, reason: a.reason })).reverse(), queue: T.queueFor(d).map((a) => ({ id: a.id, name: db.patients[a.patientId]?.name, reason: a.reason, status: a.status })) });
     }
     if (route === 'POST /api/doctor/delay') {
       if (!T.doctor(b.doctorId)) return send(res, 400, { error: 'Unknown doctor' });
