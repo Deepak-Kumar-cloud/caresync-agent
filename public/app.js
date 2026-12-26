@@ -1,110 +1,220 @@
 const app = document.getElementById('app');
-const exit = document.getElementById('exit');
 const mem = {};
 const store = {
   get: (k) => { try { return localStorage.getItem(k) ?? mem[k]; } catch { return mem[k]; } },
   set: (k, v) => { mem[k] = v; try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
 };
-let info = { doctors: [] }, timer, view = 0, lastJson = '';
+let info = { doctors: [], ai: false }, timer, view = 0;
 
-// Builds elements with textContent only, so patient and doctor text is never run as HTML.
+// Elements are built with textContent only, so typed text is never run as HTML.
 function h(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...kids.flat().filter((k) => k || k === 0));
   return e;
 }
+const div = (cls, ...kids) => h('div', { className: cls }, ...kids);
+const btn = (label, onclick, cls = '') => h('button', { className: 'btn ' + cls, onclick }, label);
+const ICONS = {
+  home: 'M3 11l9-8 9 8M5 10v10h14V10', chat: 'M4 5h16v11H9l-5 4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',
+  pill: 'M8 20a4.5 4.5 0 01-4-7l8-8a4.5 4.5 0 016 6l-8 8a4.5 4.5 0 01-2 1zM9 9l6 6', user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6',
+  send: 'M4 12l16-8-6 16-3-6z', mic: 'M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3', chart: 'M5 20V11M12 20V4M19 20v-6'
+};
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const s = document.createElementNS(ns, 'svg'); s.setAttribute('viewBox', '0 0 24 24');
+  const p = document.createElementNS(ns, 'path'); p.setAttribute('d', ICONS[name]); s.append(p);
+  return s;
+}
+function toast(text) { const t = div('toast', text); document.body.append(t); setTimeout(() => t.remove(), 3000); }
 async function call(path, body, token) {
   const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) }, body: body && JSON.stringify(body) });
   const data = await r.json();
   if (!r.ok) throw Object.assign(new Error(data.error), { status: r.status });
   return data;
 }
-function stop() { clearTimeout(timer); view++; lastJson = ''; }
+function stop() { clearTimeout(timer); view++; }
 function poll(fn) {
   const mine = view;
-  const tick = async () => { try { await fn(); } catch (e) { if (e.status === 401) { store.set('token', null); return home(); } } if (mine === view) timer = setTimeout(tick, 3000); };
+  const tick = async () => { try { await fn(); } catch (e) { if (e.status === 401) { store.set('token', null); return welcome(); } } if (mine === view) timer = setTimeout(tick, 3000); };
   tick();
 }
+const logout = () => { store.set('token', null); welcome(); };
+const header = (title, sub) => div('head', h('h1', {}, title), h('p', {}, sub), h('span', { className: 'pill ' + (info.ai ? 'on' : '') }, info.ai ? '● AI agent on' : '● Backup rules mode'));
+const empty = (title, text, action) => div('card empty', h('b', {}, title), h('p', { className: 'mute' }, text), action);
+const avatar = (name) => div('avatar', name.replace('Dr. ', '').replace(' (sample)', '').split(' ').slice(0, 2).map((w) => w[0]).join(''));
 
-function home() {
-  stop(); exit.hidden = true;
-  const name = h('input', { placeholder: 'Your name (use a fake one)', maxLength: 40 });
-  const pin = h('input', { placeholder: 'Doctor PIN', type: 'password', inputMode: 'numeric' });
-  const join = async (role, fn) => { try { const r = await fn(); store.set('role', role); store.set('token', r.token); start(); } catch (e) { alert(e.message); } };
-  app.replaceChildren(
-    h('div', { className: 'card' }, h('b', {}, 'I am a patient'), name, h('button', { onclick: () => join('patient', () => call('patient/join', { name: name.value })) }, 'Start')),
-    h('div', { className: 'card' }, h('b', {}, 'I am a doctor'), pin, h('button', { className: 'alt', onclick: () => join('doctor', () => call('doctor/login', { pin: pin.value })) }, 'Open hospital portal')),
-    h('p', { className: 'mute' }, 'Demo only. All hospitals and doctors are fictional. Do not enter real medical details. In an emergency call 112.'));
+function welcome() {
+  stop();
+  const slide = (title, text) => div('card feature', h('b', {}, title), h('span', { className: 'mute' }, text));
+  app.replaceChildren(div('hero', div('logo', '✚'), h('h1', {}, 'CareSync'), h('p', {}, 'Your visit, coordinated from symptom to follow-up.')),
+    div('page', slide('Just say what is wrong', 'English or Hinglish, type or speak.'), slide('Leave at the right time', 'Live queue instead of a crowded waiting room.'), slide('Nothing gets forgotten', 'Medicines and follow-up, ready for your approval.'),
+      btn('I am a patient', () => signIn('patient')), btn('I am a doctor', () => signIn('doctor'), 'alt'),
+      h('p', { className: 'mute center' }, 'Demo with fictional hospitals. Do not enter real medical details.')));
+}
+
+function signIn(role) {
+  const isDoc = role === 'doctor';
+  const input = h('input', isDoc ? { placeholder: 'Doctor PIN', type: 'password', inputMode: 'numeric' } : { placeholder: 'Your name (a made-up one is fine)', maxLength: 40 });
+  const go = async () => {
+    try { const r = await call(isDoc ? 'doctor/login' : 'patient/join', isDoc ? { pin: input.value } : { name: input.value }); store.set('role', role); store.set('token', r.token); start(); }
+    catch (e) { toast(e.message); }
+  };
+  input.onkeydown = (e) => e.key === 'Enter' && go();
+  app.replaceChildren(header(isDoc ? 'Hospital portal' : 'Welcome', isDoc ? 'Enter your PIN to open the queue' : 'What should we call you?'),
+    div('page', div('card', input, btn('Continue', go)), btn('Back', welcome, 'alt')));
+}
+
+function shell(tabs, onTab) {
+  const screen = h('div'), badges = {};
+  const nav = h('nav', {}, ...tabs.map(([key, label, ic]) => { badges[key] = h('i'); return h('button', { id: 'tab-' + key, onclick: () => onTab(key) }, icon(ic), h('span', {}, label), badges[key]); }));
+  app.replaceChildren(screen, nav);
+  return { screen, badges, select: (k) => nav.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.id === 'tab-' + k)) };
 }
 
 function patient() {
   const token = store.get('token');
-  const top = h('div'), chat = h('div'), bottom = h('div');
-  const input = h('input', { placeholder: 'e.g. 2 din se bukhar hai', maxLength: 500 });
-  const sendBtn = h('button', { ariaLabel: 'Send' }, '➤');
-  let count = 0;
-  const show = (s) => {
-    const json = JSON.stringify(s);
-    if (json === lastJson) return;
-    lastJson = json;
-    top.replaceChildren(...s.appointments.map((a) => h('div', { className: 'card' },
-      h('b', {}, `${a.doctor} · ${a.when}`), h('div', { className: 'mute' }, a.hospital),
-      a.wait != null && h('div', { className: 'big' }, a.status === 'in_consultation' ? 'Your turn' : `~${a.wait} min`),
-      a.wait != null && h('small', {}, `${a.ahead} ahead · about ${a.travel} min travel (estimate) · `),
-      h('a', { href: a.map, target: '_blank', rel: 'noopener' }, 'Map'))));
-    chat.replaceChildren(...s.messages.map((m) => h('div', { className: 'msg ' + m.from }, m.text)));
-    const rx = s.prescription;
-    bottom.replaceChildren(
-      ...s.proposals.map((p) => h('div', { className: 'card ask' }, h('b', {}, p.title), h('div', { className: 'mute' }, p.detail),
-        h('div', { className: 'row' }, ...[[true, 'Approve', ''], [false, 'Not now', 'alt']].map(([yes, label, cls]) => h('button', { className: cls, onclick: async (e) => { e.target.disabled = true; show(await call('patient/decide', { id: p.id, yes }, token)); } }, label))))),
-      rx && h('div', { className: 'card' }, h('b', {}, '℞ Prescription'), ...rx.medicines.map((m) => h('div', {}, `${m.name} · ${m.timing}`)), rx.notes && h('small', {}, rx.notes)) || '',
-      h('details', { open: true }, h('summary', {}, 'What the agent did'), ...s.activity.map((a) => h('div', {}, h('small', {}, `${new Date(a.at).toLocaleTimeString()}  ${a.text}`)))));
-    if (s.messages.length + s.proposals.length !== count) { count = s.messages.length + s.proposals.length; const last = s.proposals.length ? bottom.firstChild : chat.lastChild; last?.scrollIntoView({ block: 'center', behavior: 'smooth' }); navigator.vibrate?.(80); }
-  };
-  const send = async () => {
-    const text = input.value.trim(); if (!text || sendBtn.disabled) return;
-    input.value = ''; sendBtn.disabled = true; sendBtn.textContent = '…';
-    try { show(await call('patient/chat', { text }, token)); } catch (e) { input.value = text; alert(e.message); }
-    sendBtn.disabled = false; sendBtn.textContent = '➤';
-  };
-  sendBtn.onclick = send; input.onkeydown = (e) => e.key === 'Enter' && send();
+  let s, tab = 'home', last = '', seenMessages = 0;
+  const ui = shell([['home', 'Home', 'home'], ['chat', 'Assistant', 'chat'], ['visits', 'Visits', 'cal'], ['meds', 'Medicines', 'pill'], ['profile', 'Profile', 'user']], (k) => go(k));
+
+  // The chat box is created once, so live updates never interrupt typing.
+  const input = h('input', { placeholder: 'Type your message', maxLength: 500 });
+  const sendBtn = h('button', { className: 'round', ariaLabel: 'Send', onclick: () => send() }, icon('send'));
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const mic = Speech && h('button', { className: 'alt', ariaLabel: 'Speak', onclick: () => { const r = new Speech(); r.lang = 'en-IN'; r.onresult = (e) => { input.value = e.results[0][0].transcript; }; r.start(); } }, '🎤');
-  const loc = h('button', { className: 'alt', onclick: () => navigator.geolocation?.getCurrentPosition(async (p) => { await call('patient/location', { lat: p.coords.latitude, lng: p.coords.longitude }, token); loc.textContent = '📍 Location on'; }) }, '📍 Use my location (optional)');
-  app.replaceChildren(top, loc, chat, bottom, h('div', { className: 'bar' }, mic || '', input, sendBtn));
-  poll(async () => show(await call('patient/state', null, token)));
+  const mic = Speech && h('button', { className: 'round soft', ariaLabel: 'Speak', onclick: () => { const r = new Speech(); r.lang = 'en-IN'; r.onresult = (e) => { input.value = e.results[0][0].transcript; }; r.start(); } }, icon('mic'));
+  const composer = div('composer', mic, input, sendBtn);
+  input.onkeydown = (e) => e.key === 'Enter' && send();
+
+  async function send(preset) {
+    const text = (preset || input.value).trim(); if (!text || sendBtn.disabled) return;
+    input.value = ''; sendBtn.disabled = true; go('chat'); app.classList.add('thinking');
+    try { update(await call('patient/chat', { text }, token)); } catch (e) { input.value = text; toast(e.message); }
+    sendBtn.disabled = false; app.classList.remove('thinking');
+  }
+  const approvals = () => s.proposals.map((p) => div('card ask', h('small', {}, 'NEEDS YOUR APPROVAL'), h('b', {}, p.title), h('p', { className: 'mute' }, p.detail),
+    div('row', ...[[true, 'Approve', ''], [false, 'Not now', 'alt']].map(([yes, label, cls]) => btn(label, async (e) => { e.target.disabled = true; try { update(await call('patient/decide', { id: p.id, yes }, token)); } catch (err) { toast(err.message); } }, cls)))));
+
+  function journey() {
+    const booked = s.appointments.some((a) => a.status !== 'scheduled') || s.history.length;
+    const done = [booked, s.history.length, s.reservations.length, s.appointments.some((a) => a.status === 'scheduled')];
+    const current = done.findIndex((d) => !d);
+    return div('card', h('b', {}, 'Your care journey'), div('steps', ...['Book', 'Consult', 'Medicines', 'Follow-up'].map((label, i) => div('step' + (done[i] ? ' done' : i === current ? ' now' : ''), h('i', {}, done[i] ? '✓' : i + 1), h('span', {}, label)))));
+  }
+  function live(a) {
+    const soon = a.wait <= a.travel + 5;
+    const ring = div('ring', div('', h('b', {}, a.status === 'in_consultation' ? 'Now' : a.wait), a.status !== 'in_consultation' && h('small', {}, 'min wait')));
+    ring.style.setProperty('--p', Math.max(8, 100 - a.wait * 2));
+    return div('card live', ring, div('', h('b', {}, a.doctor), h('p', { className: 'mute' }, a.hospital),
+      h('p', {}, a.status === 'in_consultation' ? 'It is your turn' : `${a.ahead} ahead · ${a.travel} min travel`),
+      a.status === 'waiting' && h('span', { className: 'chip ' + (soon ? 'warn' : '') }, soon ? 'Leave now' : 'You can wait at home'),
+      h('a', { href: a.map, target: '_blank', rel: 'noopener' }, ' Directions')));
+  }
+
+  const screens = {
+    home: () => {
+      const active = s.appointments.filter((a) => a.wait != null);
+      return [header(`Hi, ${s.name}`, 'How are you feeling today?'), div('page',
+        ...approvals(), ...active.map(live),
+        !active.length && !s.history.length && empty('No visit yet', 'Tell the assistant what is troubling you.', btn('Start a chat', () => go('chat'))),
+        journey(),
+        div('grid', ...[['Fever or headache', 'I have fever and headache'], ['Skin problem', 'I have a skin rash'], ['Joint or back pain', 'I have knee pain'], ['Ear, nose, throat', 'My throat hurts']].map(([label, text]) => btn(label, () => send(text), 'tile'))),
+        h('a', { className: 'sos', href: 'tel:112' }, 'Emergency? Call 112'))];
+    },
+    chat: () => [header('Assistant', 'It asks, proposes, and waits for your yes'), div('page chat', ...s.messages.map((m) => div('msg ' + m.from, m.text)), div('msg agent typing', 'Working on it…'), ...approvals()), composer],
+    visits: () => [header('Visits', 'Upcoming and past consultations'), div('page',
+      h('h2', {}, 'Upcoming'), ...(s.appointments.length ? s.appointments.map((a) => div('card person', avatar(a.doctor), div('', h('b', {}, a.doctor), h('p', { className: 'mute' }, `${a.when} · ${a.hospital}`)))) : [empty('Nothing booked', 'Your appointments will show here.')]),
+      h('h2', {}, 'Past'), ...(s.history.length ? s.history.map((v) => div('card person', avatar(v.doctor), div('', h('b', {}, v.doctor), h('p', { className: 'mute' }, new Date(v.at).toLocaleDateString()), v.notes && h('p', {}, v.notes)))) : [empty('No history', 'Completed visits will show here.')]))],
+    meds: () => {
+      const rx = s.prescription, day = new Date().toDateString();
+      const tick = (m) => {
+        const key = `taken-${rx.id}-${day}-${m.name}`;
+        const box = h('input', { type: 'checkbox', checked: store.get(key) === '1', onchange: () => store.set(key, box.checked ? '1' : null) });
+        return h('label', { className: 'card med' }, div('', h('b', {}, m.name), h('p', { className: 'mute' }, m.timing || 'As your doctor said')), box);
+      };
+      return [header('Medicines', 'Only what your doctor prescribed'), div('page', ...approvals(),
+        ...(rx && rx.medicines.length ? [h('h2', {}, 'Tick when taken today'), ...rx.medicines.map(tick)] : [empty('No prescription yet', 'It appears after your consultation.')]),
+        s.reservations.length > 0 && h('h2', {}, 'Reserved for pickup'), ...s.reservations.map((r) => div('card', ...r.items.map((i) => h('p', {}, `✓ ${i.name} · ${i.pharmacy}`)))))];
+    },
+    profile: () => [header(s.name, 'Demo patient'), div('page',
+      div('card', h('b', {}, 'Travel time'), h('p', { className: 'mute' }, 'Share location for a better estimate. It is not live traffic.'), btn('Use my location', () => navigator.geolocation?.getCurrentPosition(async (p) => { await call('patient/location', { lat: p.coords.latitude, lng: p.coords.longitude }, token); toast('Location saved'); }, () => toast('Location not allowed')), 'alt')),
+      h('h2', {}, 'What the agent did'), div('card timeline', ...(s.activity.length ? s.activity.map((a) => div('', h('small', {}, new Date(a.at).toLocaleTimeString()), h('p', {}, a.text))) : [h('p', { className: 'mute' }, 'No actions yet.')])),
+      btn('Log out', logout, 'alt'))]
+  };
+
+  function draw() {
+    if (!s) return;
+    ui.screen.replaceChildren(...screens[tab]().filter(Boolean));
+    ui.select(tab);
+    ui.badges.home.className = s.proposals.length ? 'dot' : '';
+    ui.badges.chat.className = tab !== 'chat' && s.messages.length > seenMessages ? 'dot' : '';
+    if (tab === 'chat') { seenMessages = s.messages.length; window.scrollTo(0, document.body.scrollHeight); }
+  }
+  function go(k) { const typing = tab === k && k === 'chat'; tab = k; if (!typing) { draw(); if (k !== 'chat') window.scrollTo(0, 0); } }
+  function update(next) {
+    const json = JSON.stringify(next); if (json === last) return;
+    const fresh = s && next.messages.length > s.messages.length;
+    const focused = document.activeElement === input;
+    last = json; s = next; draw();
+    if (focused) input.focus();
+    if (fresh) { navigator.vibrate?.(80); if (tab !== 'chat') toast(next.messages.at(-1).text.slice(0, 90)); }
+  }
+  poll(async () => update(await call('patient/state', null, token)));
 }
 
 function doctorView() {
   const token = store.get('token');
-  const pick = h('select', {}, ...info.doctors.map((d) => h('option', { value: d.id }, `${d.name} · ${d.specialty} · ${d.hospital}`)));
-  const list = h('div'), form = h('div'), delay = h('small');
-  const act = async (path, body) => { try { await call('doctor/' + path, body, token); lastJson = ''; await refresh(); } catch (e) { alert(e.message); } };
-  const consult = (a) => {
-    const meds = h('textarea', { rows: 3, placeholder: 'One medicine per line: name, timing\nParacetamol, twice a day for 3 days' });
-    const notes = h('textarea', { rows: 3, placeholder: 'Notes, e.g. Rest and fluids. Come back after 5 days.' });
-    const days = h('input', { type: 'number', min: 0, max: 180, placeholder: 'Follow-up after how many days? (optional)' });
-    form.replaceChildren(h('div', { className: 'card ask' }, h('b', {}, `Consultation: ${a.name}`), meds, notes, days,
-      h('button', { onclick: async () => { await act('complete', { appointmentId: a.id, medicines: meds.value.split('\n').map((l) => { const [name, ...rest] = l.split(','); return { name, timing: rest.join(',').trim() }; }), notes: notes.value, followupDays: days.value }); form.replaceChildren(); } }, 'Finish and send to patient')));
-    form.scrollIntoView({ behavior: 'smooth' });
-  };
-  const refresh = async () => {
-    const s = await call('doctor/queue?doctorId=' + pick.value, null, token);
-    const json = JSON.stringify(s); if (json === lastJson) return; lastJson = json;
-    delay.textContent = s.delay ? `Running ${s.delay} min late` : 'On time';
-    list.replaceChildren(...(s.queue.length ? s.queue.map((a, i) => h('div', { className: 'card' }, h('b', {}, `${i + 1}. ${a.name}`), h('div', { className: 'mute' }, a.reason),
-      h('button', { onclick: async () => { if (a.status === 'waiting') await act('start', { appointmentId: a.id }); consult(a); } }, a.status === 'waiting' ? 'Start consultation' : 'Write prescription'))) : [h('p', { className: 'mute' }, 'No patients waiting. Book one from the patient phone.')]));
-  };
-  pick.onchange = () => { lastJson = ''; form.replaceChildren(); refresh(); };
-  app.replaceChildren(pick, h('h2', {}, 'LIVE QUEUE'), delay, h('div', { className: 'row' }, h('button', { className: 'alt', onclick: () => act('delay', { doctorId: pick.value, minutes: 15 }) }, '+15 min delay'), h('button', { className: 'alt', onclick: () => act('delay', { doctorId: pick.value, minutes: -15 }) }, '−15 min')), list, form);
+  let s, tab = 'queue', last = '', consulting = null;
+  const ui = shell([['queue', 'Queue', 'home'], ['summary', 'Today', 'chart']], (k) => { consulting = null; tab = k; draw(); });
+  const pick = h('select', { onchange: () => { last = ''; consulting = null; refresh(); } }, ...info.doctors.map((d) => h('option', { value: d.id }, `${d.name} · ${d.specialty}`)));
+  const act = async (path, body) => { try { await call('doctor/' + path, body, token); last = ''; await refresh(); return true; } catch (e) { toast(e.message); return false; } };
+
+  function consult(a) {
+    consulting = a;
+    const rows = div('');
+    const addRow = () => {
+      const name = h('input', { placeholder: 'Medicine' }); name.setAttribute('list', 'medlist'); // "list" cannot be set as a property
+      rows.append(div('medrow', name, h('input', { placeholder: 'Timing, e.g. twice a day' })));
+    };
+    addRow();
+    const notes = h('textarea', { rows: 3, placeholder: 'Advice for the patient' });
+    const days = h('input', { type: 'number', min: 0, max: 180, placeholder: 'Days (optional)' });
+    ui.screen.replaceChildren(header(a.name, a.reason), div('page',
+      h('datalist', { id: 'medlist' }, ...['Paracetamol', 'Cetirizine', 'ORS', 'Ibuprofen', 'Pantoprazole', 'Amoxicillin'].map((value) => h('option', { value }))),
+      div('card', h('b', {}, 'Prescription'), rows, btn('+ Add medicine', addRow, 'alt')),
+      div('card', h('b', {}, 'Notes'), notes),
+      div('card', h('b', {}, 'Follow-up after'), div('row', ...[3, 5, 7, 14].map((n) => btn(`${n}d`, () => { days.value = n; }, 'alt'))), days),
+      btn('Finish and send to patient', async (e) => {
+        e.target.disabled = true;
+        const medicines = [...rows.children].map((r) => ({ name: r.children[0].value, timing: r.children[1].value }));
+        consulting = null;
+        if (await act('complete', { appointmentId: a.id, medicines, notes: notes.value, followupDays: days.value })) toast('Sent. The patient agent is working on it.');
+        draw();
+      }),
+      btn('Back to queue', () => { consulting = null; draw(); }, 'alt')));
+    window.scrollTo(0, 0);
+  }
+
+  function draw() {
+    if (!s || consulting) return;
+    ui.select(tab);
+    const stat = (n, label) => div('card stat', h('b', {}, n), h('span', { className: 'mute' }, label));
+    const stats = div('grid three', stat(s.queue.length, 'Waiting'), stat(s.seen.length, 'Seen'), stat(s.delay + 'm', 'Delay'));
+    if (tab === 'queue') ui.screen.replaceChildren(header('Live queue', 'Your actions update patients instantly'), div('page', pick, stats,
+      div('row', btn('+15 min delay', () => act('delay', { doctorId: pick.value, minutes: 15 }), 'alt'), btn('−15 min', () => act('delay', { doctorId: pick.value, minutes: -15 }), 'alt')),
+      ...(s.queue.length ? s.queue.map((a, i) => div('card', div('person', avatar(a.name), div('', h('b', {}, a.name), h('p', { className: 'mute' }, a.reason)), h('span', { className: 'chip' }, i === 0 ? 'Next' : '#' + (i + 1))),
+        btn(a.status === 'waiting' ? 'Start consultation' : 'Write prescription', async () => { if (a.status === 'waiting' && !(await act('start', { appointmentId: a.id }))) return; consult(a); }, i ? 'alt' : ''))) : [empty('Queue is clear', 'New bookings appear here on their own.')])));
+    else ui.screen.replaceChildren(header('Today', 'Summary for this doctor'), div('page', pick, stats, h('h2', {}, 'Patients seen'),
+      ...(s.seen.length ? s.seen.map((a) => div('card person', avatar(a.name), div('', h('b', {}, a.name), h('p', { className: 'mute' }, a.reason)))) : [empty('No one yet', 'Completed consultations appear here.')]), btn('Log out', logout, 'alt')));
+  }
+  async function refresh() {
+    const next = await call('doctor/queue?doctorId=' + pick.value, null, token);
+    const json = JSON.stringify(next); if (json === last) return; last = json; s = next; draw();
+  }
   poll(refresh);
 }
 
 function start() {
   stop();
-  if (!store.get('token')) return home();
-  exit.hidden = false;
+  if (!store.get('token')) return welcome();
   store.get('role') === 'doctor' ? doctorView() : patient();
 }
-exit.onclick = () => { store.set('token', null); home(); };
-call('info').then((i) => { info = i; document.getElementById('mode').textContent = i.ai ? 'AI agent on' : 'Backup rules mode'; start(); }).catch(() => { app.textContent = 'Cannot reach the server. Reload in a minute.'; });
+call('info').then((i) => { info = i; start(); }).catch(() => { app.textContent = 'Cannot reach the server. Reload in a minute.'; });
